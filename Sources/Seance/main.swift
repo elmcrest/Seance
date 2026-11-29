@@ -1,4 +1,5 @@
 import AppKit
+import GhosttyKit
 import SeanceCore
 import SeanceMCP
 
@@ -14,9 +15,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastClosedWorkspace: AgentWorkspace?
     private var windows: [TerminalWindow] = []
 
-    private var active: TerminalWindow? {
-        windows.first { $0.window === NSApp.keyWindow || $0.window === NSApp.mainWindow } ?? windows.last
+    // Menu shortcuts act only on the window the user is working in.
+    private var front: TerminalWindow? {
+        windows.first { $0.window === NSApp.keyWindow || $0.window === NSApp.mainWindow }
     }
+    private var active: TerminalWindow? { front ?? windows.last }
 
     private func owner(of id: TabID?) -> TerminalWindow? {
         guard let id else { return active }
@@ -73,8 +76,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let folder = "Seance/Agent Workspaces"
                 #endif
                 let file = try AgentWorkspaceFile(directory: support.appendingPathComponent(folder))
-                saved = try file.load()
+                // Keep the file even when its snapshot is unreadable, so the next quit replaces it.
                 workspaceFile = file
+                saved = try file.load()
             } catch {
                 NSAlert(error: error).runModal()
             }
@@ -141,13 +145,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do { _ = try createWindow() }
         catch { NSAlert(error: error).runModal() }
     }
-    @objc func newSession() { active?.newSession() }
+    @objc func newSession() { front?.newSession() }
     // A sheet leaves these menu shortcuts live; they must not act on the window beneath it.
     @objc func newTab() {
-        if let active, active.window.attachedSheet == nil { active.newHorizontalTab() }
+        if let front, front.window.attachedSheet == nil { front.newHorizontalTab() }
     }
     @objc func closeCurrentTab() {
-        if let active, active.window.attachedSheet == nil { active.closeCurrentTab() }
+        if let front, front.window.attachedSheet == nil { front.closeCurrentTab() }
+    }
+    // A focused terminal resolves its own tab bindings first. These reach a window
+    // whose visible tab has no terminal yet, such as a conversation still being restored.
+    @objc func nextTab() { goToTab(GHOSTTY_GOTO_TAB_NEXT) }
+    @objc func previousTab() { goToTab(GHOSTTY_GOTO_TAB_PREVIOUS) }
+    private func goToTab(_ destination: ghostty_action_goto_tab_e) {
+        if let front, front.window.attachedSheet == nil { _ = front.goToTab(from: nil, destination: destination) }
     }
     @objc func reviewFullDiskAccess() {
         if let window = active?.window { FullDiskAccess.present(in: window) }
@@ -218,6 +229,9 @@ newWindow.keyEquivalentModifierMask = [.option, .command]
 newWindow.target = delegate
 tabMenu.addItem(withTitle: "New Tab", action: #selector(AppDelegate.newTab), keyEquivalent: "t").target = delegate
 tabMenu.addItem(withTitle: "Close Tab", action: #selector(AppDelegate.closeCurrentTab), keyEquivalent: "w").target = delegate
+tabMenu.addItem(.separator())
+tabMenu.addItem(withTitle: "Show Next Tab", action: #selector(AppDelegate.nextTab), keyEquivalent: "}").target = delegate
+tabMenu.addItem(withTitle: "Show Previous Tab", action: #selector(AppDelegate.previousTab), keyEquivalent: "{").target = delegate
 menu.addItem(withTitle: "Tab", action: nil, keyEquivalent: "").submenu = tabMenu
 app.mainMenu = menu
 app.run()

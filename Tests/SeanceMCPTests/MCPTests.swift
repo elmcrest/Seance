@@ -218,6 +218,19 @@ func resumeReleasesSessionWithoutClosingTab(agentInstalled: Bool) async throws {
     try #require(FileManager.default.fileExists(atPath: path))
     close(fd)
     try #require(flock(lock, LOCK_UN) == 0)
+    // A process that a parallel test is spawning holds a copy of the listener until
+    // it execs. Wait until the socket really is stale.
+    for _ in 0..<200 {
+        let probe = socket(AF_UNIX, SOCK_STREAM, 0)
+        let accepted = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(probe, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        } == 0
+        close(probe)
+        if !accepted { break }
+        usleep(5_000)
+    }
 
     try server.start()
     server.stop()

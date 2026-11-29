@@ -18,7 +18,13 @@ import Testing
     let concurrent = try AgentWorkspaceFile(directory: folder)
     #expect(try concurrent.load().agents.isEmpty)
     original = nil
-    let relaunched = try AgentWorkspaceFile(directory: folder)
+    // A process that a parallel test is spawning holds a copy of the released lock
+    // until it execs, so the first slot can stay taken for a moment.
+    var relaunched = try AgentWorkspaceFile(directory: folder)
+    for _ in 0..<200 where try relaunched.load() != workspace {
+        usleep(5_000)
+        relaunched = try AgentWorkspaceFile(directory: folder)
+    }
     #expect(try relaunched.load() == workspace)
     try relaunched.save(AgentWorkspace(agents: [], selected: nil))
     #expect(try relaunched.load().selected == nil)

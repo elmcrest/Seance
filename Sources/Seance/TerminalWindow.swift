@@ -203,7 +203,7 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
         showRestoreMessage("Opening conversation…")
         restoreTask = Task { [weak self] in
             let provider: any AgentSessionProvider = agent.key.providerID == "claude"
-                ? ClaudeSessionProvider() : CodexSessionProvider()
+                ? ClaudeSessionProvider() : CodexSessionProvider(toleratesUnreadableIndex: true)
             do {
                 var directory: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: agent.directory.path, isDirectory: &directory), directory.boolValue
@@ -338,8 +338,12 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
         target.pending[id] = pending.removeValue(forKey: id)
         sessions[i].tabs.remove(at: position)
         if position == 0 {
-            // Keep the source session in its original sidebar slot.
+            // Keep the source session in its original sidebar slot, under its own name.
             let successor = sessions[i].tabs[0]
+            if let name = try? store.tab(id).titleOverride {
+                try? store.rename(successor, to: name)
+                try? store.rename(id, to: nil)
+            }
             transferSidebarPosition(from: id, to: successor)
         }
         if visibleID == id {

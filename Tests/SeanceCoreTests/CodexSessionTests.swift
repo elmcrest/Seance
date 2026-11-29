@@ -94,6 +94,9 @@ import SeanceCore
     // A broken index cannot vouch for the visibility of any rollout.
     try #require(sqlite3_exec(db, "DROP TABLE threads", nil, nil, nil) == SQLITE_OK)
     await #expect(throws: NSError.self) { try await provider.listSessions() }
+    // Restoring an already open conversation falls back to its rollout file.
+    let restoring = CodexSessionProvider(home: home, toleratesUnreadableIndex: true)
+    #expect(try await restoring.listSessions().contains { $0.id == session.id })
 
     try files.removeItem(at: cwd)
     #expect(throws: CocoaError.self) { try provider.launch(for: session) }

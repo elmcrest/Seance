@@ -3,8 +3,12 @@ import SQLite3
 
 public actor CodexSessionProvider: AgentSessionProvider {
     private let home: URL
+    private let toleratesUnreadableIndex: Bool
 
-    public init(home: URL? = nil) {
+    /// The picker needs the index to vouch that a conversation is not archived. Reopening
+    /// a conversation the user already had open does not, so it can do without the index.
+    public init(home: URL? = nil, toleratesUnreadableIndex: Bool = false) {
+        self.toleratesUnreadableIndex = toleratesUnreadableIndex
         if let home {
             self.home = home
         } else if let path = ProcessInfo.processInfo.environment["CODEX_HOME"], !path.isEmpty {
@@ -143,7 +147,7 @@ public actor CodexSessionProvider: AgentSessionProvider {
         let keys: [URLResourceKey] = [.isRegularFileKey, .contentModificationDateKey]
         guard let entries = files.enumerator(at: directory, includingPropertiesForKeys: keys,
                                              options: [.skipsHiddenFiles]) else { throw CocoaError(.fileReadNoPermission) }
-        let index = try indexedMetadata()
+        let index = toleratesUnreadableIndex ? (try? indexedMetadata()) ?? [:] : try indexedMetadata()
         let running = Self.runningSessions()
         var sessions: [SessionKey: AgentSession] = [:]
         while let file = entries.nextObject() as? URL {

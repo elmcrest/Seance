@@ -17,6 +17,7 @@ struct NewTabPicker: View {
     @State private var loadAttempt = 0
     @State private var discoveryFailed = false
     @State private var errorMessage: String?
+    @State private var resumeError: String?
 
     @State private var requestedQuery: String?
     @State private var contentMatches: Set<SessionKey> = []
@@ -72,10 +73,10 @@ struct NewTabPicker: View {
             }
             if loading { ProgressView().controlSize(.small).padding(8) }
             if let searchStatus { Text(searchStatus).font(.caption).foregroundStyle(.secondary).padding(6) }
-            if let errorMessage {
+            if let message = resumeError ?? errorMessage {
                 HStack {
-                    Text(errorMessage)
-                    if discoveryFailed { Button("Retry") { loadAttempt += 1 } }
+                    Text(message)
+                    if resumeError == nil, discoveryFailed { Button("Retry") { loadAttempt += 1 } }
                 }
                 .font(.callout)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -100,6 +101,7 @@ struct NewTabPicker: View {
             loading = true
             discoveryFailed = false
             errorMessage = nil
+            resumeError = nil
             sessions.removeAll()
             requestedQuery = nil
             contentMatches.removeAll()
@@ -217,7 +219,7 @@ struct NewTabPicker: View {
             do {
                 onResume(session, try provider.launch(for: session))
             } catch {
-                errorMessage = "Couldn’t resume this session. " + error.localizedDescription
+                resumeError = "Couldn’t resume this session. " + error.localizedDescription
             }
         }
     }
