@@ -14,6 +14,10 @@ private final class SessionWindow: NSWindow {
             if attachedSheet != nil { return true }
             if NSApp.mainMenu?.performKeyEquivalent(with: event) == true { return true }
         }
+        if event.type == .keyDown, attachedSheet == nil, !(firstResponder is TerminalView),
+           let controller = delegate as? TerminalWindow, controller.handleNavigationShortcut(event) {
+            return true
+        }
         return super.performKeyEquivalent(with: event)
     }
 }
@@ -283,6 +287,11 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
         }
     }
 
+    fileprivate func handleNavigationShortcut(_ event: NSEvent) -> Bool {
+        guard let direction = runtime.tabNavigation(for: event) else { return false }
+        return goToTab(from: nil, destination: direction)
+    }
+
     func goToTab(from id: TabID?, destination: ghostty_action_goto_tab_e) -> Bool {
         guard let current = id ?? visibleID, let session = index(of: current) else { return false }
         if destination == GHOSTTY_GOTO_TAB_NEXT || destination == GHOSTTY_GOTO_TAB_PREVIOUS {
@@ -338,13 +347,7 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
         target.pending[id] = pending.removeValue(forKey: id)
         sessions[i].tabs.remove(at: position)
         if position == 0 {
-            // Keep the source session in its original sidebar slot, under its own name.
-            let successor = sessions[i].tabs[0]
-            if let name = try? store.tab(id).titleOverride {
-                try? store.rename(successor, to: name)
-                try? store.rename(id, to: nil)
-            }
-            transferSidebarPosition(from: id, to: successor)
+            transferSidebarPosition(from: id, to: sessions[i].tabs[0])
         }
         if visibleID == id {
             view?.show(false)

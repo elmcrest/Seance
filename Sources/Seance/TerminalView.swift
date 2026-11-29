@@ -196,7 +196,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
         return ghostty_input_mods_e(bits)
     }
 
-    private func keyEvent(_ event: NSEvent, action: ghostty_input_action_e) -> ghostty_input_key_s {
+    static func keyEvent(_ event: NSEvent, action: ghostty_input_action_e) -> ghostty_input_key_s {
         var key = ghostty_input_key_s()
         key.action = action
         key.keycode = UInt32(event.keyCode)
@@ -209,7 +209,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
     }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard window?.firstResponder === self, event.type == .keyDown, !hasMarkedText(), let surface else { return false }
-        var key = keyEvent(event, action: GHOSTTY_ACTION_PRESS)
+        var key = Self.keyEvent(event, action: GHOSTTY_ACTION_PRESS)
         let bound = (event.charactersIgnoringModifiers ?? "").withCString {
             key.text = $0
             return ghostty_surface_key_is_binding(surface, key)
@@ -224,7 +224,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
         guard let surface else { return }
         handlingKeyDown = true
         defer { handlingKeyDown = false }
-        var key = keyEvent(event, action: event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS)
+        var key = Self.keyEvent(event, action: event.isARepeat ? GHOSTTY_ACTION_REPEAT : GHOSTTY_ACTION_PRESS)
         var translation = event
         let mods = ghostty_surface_key_translation_mods(surface, key.mods)
         if event.modifierFlags.contains(.option), mods.rawValue & GHOSTTY_MODS_ALT.rawValue == 0 {
@@ -254,7 +254,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
         }
     }
     override func keyUp(with event: NSEvent) {
-        if let surface { ghostty_surface_key(surface, keyEvent(event, action: GHOSTTY_ACTION_RELEASE)) }
+        if let surface { ghostty_surface_key(surface, Self.keyEvent(event, action: GHOSTTY_ACTION_RELEASE)) }
     }
     override func flagsChanged(with event: NSEvent) {
         // The shared flag stays set while the other side's key is held, so the
@@ -279,7 +279,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
         let pressed = event.modifierFlags.contains(flag)
             && (raw & UInt(side) != 0 || raw & UInt(side | otherSide) == 0)
         let action = pressed ? GHOSTTY_ACTION_PRESS : GHOSTTY_ACTION_RELEASE
-        ghostty_surface_key(surface, keyEvent(event, action: action))
+        ghostty_surface_key(surface, Self.keyEvent(event, action: action))
     }
 
     override func doCommand(by selector: Selector) {} // Ghostty encodes Return, arrows, etc. from the physical key.

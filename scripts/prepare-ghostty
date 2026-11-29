@@ -22,7 +22,14 @@ if [ "$(git -C "$source_dir" rev-parse HEAD)" != "$revision" ]; then
     echo "Expected Ghostty v1.2.3 ($revision) in $source_dir" >&2
     exit 1
 fi
-if [ -f "$source_dir/.seance-prepared" ] && [ -d "$source_dir/macos/GhosttyKit.xcframework" ]; then
+# The pinned C API exposes only one trigger per action. Seance also needs to
+# recognize alternate bindings when there is no focused terminal surface.
+patch_file="$root/scripts/ghostty-tab-navigation.patch"
+if ! git -C "$source_dir" apply --reverse --check "$patch_file" 2>/dev/null; then
+    git -C "$source_dir" apply "$patch_file"
+fi
+stamp="$source_dir/.seance-prepared-$(shasum -a 256 "$patch_file" | cut -d' ' -f1)"
+if [ -f "$stamp" ] && [ -d "$source_dir/macos/GhosttyKit.xcframework" ]; then
     exit 0
 fi
 
@@ -89,4 +96,4 @@ cd "$source_dir"
 PATH="$root/scripts/ghostty-tools:$PATH" SDKROOT="$SEANCE_MACOS_SDK" MACOSX_DEPLOYMENT_TARGET=14.0 \
     "$SEANCE_ZIG" build -Doptimize=ReleaseFast -Demit-xcframework=true \
     -Dxcframework-target=native -Demit-macos-app=false -Dsentry=false
-touch .seance-prepared
+touch "$stamp"

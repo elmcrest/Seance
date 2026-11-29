@@ -6,6 +6,7 @@ struct SampleSidebar: View {
     private var store: TabStore { workspace.store }
 
     @State private var query = ""
+    @State private var hoveredID: TabID?
     @State private var editingID: TabID?
     @State private var draft = ""
     @State private var originalDraft = ""
@@ -84,33 +85,57 @@ struct SampleSidebar: View {
     }
 
     @ViewBuilder private func row(for tab: SeanceCore.Tab) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            if editingID == tab.id {
-                TextField("Session title", text: $draft)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($renameFocused)
-                    .onSubmit { finishRename() }
-                    .onExitCommand { editingID = nil }
-                    .onAppear { renameFocused = true }
-            } else {
-                HStack(spacing: 5) {
-                    ForEach(workspace.providers(inSession: tab.id), id: \.self) { provider in
-                        ProviderMark(provider: provider)
+        let showClose = hoveredID == tab.id && workspace.selectedRoot != tab.id
+        HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
+                if editingID == tab.id {
+                    TextField("Session title", text: $draft)
+                        .textFieldStyle(.roundedBorder)
+                        .focused($renameFocused)
+                        .onSubmit { finishRename() }
+                        .onExitCommand { editingID = nil }
+                        .onAppear { renameFocused = true }
+                } else {
+                    HStack(spacing: 5) {
+                        ForEach(workspace.providers(inSession: tab.id), id: \.self) { provider in
+                            ProviderMark(provider: provider)
+                        }
+                        Text(tab.title).lineLimit(1)
                     }
-                    Text(tab.title).lineLimit(1)
                 }
+                if let secondary = tab.secondaryTitle {
+                    Text(secondary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Text(tab.directory.path)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
-            if let secondary = tab.secondaryTitle {
-                Text(secondary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .help(tab.directory.path)
+
+            if editingID != tab.id {
+                Button { close(tab.id) } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .semibold))
+                        .frame(width: 20, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .opacity(showClose ? 1 : 0)
+                .allowsHitTesting(showClose)
+                .accessibilityHidden(!showClose)
+                .accessibilityLabel("Close session " + tab.title)
+                .help("Close Session")
             }
-            Text(tab.directory.path)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
         }
         .padding(.vertical, 2)
-        .help(tab.directory.path)
+        .contentShape(Rectangle())
+        .onHover { inside in
+            if inside { hoveredID = tab.id }
+            else if hoveredID == tab.id { hoveredID = nil }
+        }
     }
 
     private func beginRename(_ tab: SeanceCore.Tab) {

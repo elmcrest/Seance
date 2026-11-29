@@ -76,11 +76,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let folder = "Seance/Agent Workspaces"
                 #endif
                 let file = try AgentWorkspaceFile(directory: support.appendingPathComponent(folder))
-                // Keep the file even when its snapshot is unreadable, so the next quit replaces it.
-                workspaceFile = file
                 saved = try file.load()
+                workspaceFile = file
             } catch {
-                NSAlert(error: error).runModal()
+                let alert = NSAlert()
+                alert.messageText = "Couldn’t load the saved workspace"
+                alert.informativeText = error.localizedDescription + "\n\nSeance will skip saving the workspace on quit so you can try restoring it next launch."
+                alert.runModal()
             }
             let first = try createWindow(restoring: saved)
             NSApp.activate(ignoringOtherApps: true)
@@ -230,8 +232,8 @@ newWindow.target = delegate
 tabMenu.addItem(withTitle: "New Tab", action: #selector(AppDelegate.newTab), keyEquivalent: "t").target = delegate
 tabMenu.addItem(withTitle: "Close Tab", action: #selector(AppDelegate.closeCurrentTab), keyEquivalent: "w").target = delegate
 tabMenu.addItem(.separator())
-tabMenu.addItem(withTitle: "Show Next Tab", action: #selector(AppDelegate.nextTab), keyEquivalent: "}").target = delegate
-tabMenu.addItem(withTitle: "Show Previous Tab", action: #selector(AppDelegate.previousTab), keyEquivalent: "{").target = delegate
+tabMenu.addItem(withTitle: "Show Next Tab", action: #selector(AppDelegate.nextTab), keyEquivalent: "").target = delegate
+tabMenu.addItem(withTitle: "Show Previous Tab", action: #selector(AppDelegate.previousTab), keyEquivalent: "").target = delegate
 menu.addItem(withTitle: "Tab", action: nil, keyEquivalent: "").submenu = tabMenu
 app.mainMenu = menu
 app.run()

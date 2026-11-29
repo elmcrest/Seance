@@ -15,8 +15,7 @@ struct NewTabPicker: View {
     @State private var selection = Choice.terminal
     @State private var loading = true
     @State private var loadAttempt = 0
-    @State private var discoveryFailed = false
-    @State private var errorMessage: String?
+    @State private var discoveryError: String?
     @State private var resumeError: String?
 
     @State private var requestedQuery: String?
@@ -73,10 +72,16 @@ struct NewTabPicker: View {
             }
             if loading { ProgressView().controlSize(.small).padding(8) }
             if let searchStatus { Text(searchStatus).font(.caption).foregroundStyle(.secondary).padding(6) }
-            if let message = resumeError ?? errorMessage {
+            if let resumeError {
+                Text(resumeError)
+                    .font(.callout)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+            }
+            if let discoveryError {
                 HStack {
-                    Text(message)
-                    if resumeError == nil, discoveryFailed { Button("Retry") { loadAttempt += 1 } }
+                    Text(discoveryError)
+                    Button("Retry") { loadAttempt += 1 }
                 }
                 .font(.callout)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -85,6 +90,7 @@ struct NewTabPicker: View {
         }
         .frame(width: 500, height: 320)
         .onChange(of: query) { _, value in
+            resumeError = nil
             requestedQuery = nil
             contentMatches.removeAll()
             searchStatus = nil
@@ -99,8 +105,7 @@ struct NewTabPicker: View {
         }
         .task(id: loadAttempt) {
             loading = true
-            discoveryFailed = false
-            errorMessage = nil
+            discoveryError = nil
             resumeError = nil
             sessions.removeAll()
             requestedQuery = nil
@@ -125,8 +130,7 @@ struct NewTabPicker: View {
                         }
                         if selection == .terminal { selectFirstMatch(for: query) }
                     case .failure(let error):
-                        discoveryFailed = true
-                        errorMessage = "Couldn’t read " + ProviderMark.name(for: id) + " sessions. " + error.localizedDescription
+                        discoveryError = "Couldn’t read " + ProviderMark.name(for: id) + " sessions. " + error.localizedDescription
                     }
                 }
             }

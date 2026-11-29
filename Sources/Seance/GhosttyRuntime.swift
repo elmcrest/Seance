@@ -109,6 +109,16 @@ final class GhosttyRuntime {
         ghostty_app_set_focus(app, NSApp.isActive)
     }
 
+    func tabNavigation(for event: NSEvent) -> ghostty_action_goto_tab_e? {
+        guard let app else { return nil }
+        var key = TerminalView.keyEvent(event, action: GHOSTTY_ACTION_PRESS)
+        var direction = GHOSTTY_GOTO_TAB_NEXT
+        return (event.charactersIgnoringModifiers ?? "").withCString {
+            key.text = $0
+            return seance_tab_navigation_binding(app, key, &direction) ? direction : nil
+        }
+    }
+
     func tabShortcutLabel(position: Int) -> String? {
         guard (1...9).contains(position), let config else { return nil }
         let action = "goto_tab:\(position)"

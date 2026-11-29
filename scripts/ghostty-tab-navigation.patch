@@ -1,0 +1,44 @@
+diff --git a/include/ghostty.h b/include/ghostty.h
+index 3f1e0c9..d1e28a7 100644
+--- a/include/ghostty.h
++++ b/include/ghostty.h
+@@ -916,6 +916,8 @@ void ghostty_app_tick(ghostty_app_t);
+ void* ghostty_app_userdata(ghostty_app_t);
+ void ghostty_app_set_focus(ghostty_app_t, bool);
+ bool ghostty_app_key(ghostty_app_t, ghostty_input_key_s);
++bool seance_tab_navigation_binding(ghostty_app_t, ghostty_input_key_s,
++                                   ghostty_action_goto_tab_e*);
+ bool ghostty_app_key_is_binding(ghostty_app_t, ghostty_input_key_s);
+ void ghostty_app_keyboard_changed(ghostty_app_t);
+ void ghostty_app_open_config(ghostty_app_t);
+diff --git a/src/apprt/embedded.zig b/src/apprt/embedded.zig
+index 08d8291..0a50164 100644
+--- a/src/apprt/embedded.zig
++++ b/src/apprt/embedded.zig
+@@ -1401,6 +1401,26 @@ pub const CAPI = struct {
+         return app.core_app.keyEventIsBinding(app, core_event);
+     }
+
++    // Resolve a standalone navigation shortcut without dispatching other actions
++    // or sending a keystroke to a terminal that does not own keyboard focus.
++    export fn seance_tab_navigation_binding(
++        app: *App,
++        event: KeyEvent,
++        direction: *apprt.action.GotoTab,
++    ) bool {
++        const key = event.keyEvent().core() orelse return false;
++        const entry = app.config.keybind.set.getEvent(key) orelse return false;
++        switch (entry.value_ptr.*) {
++            .leader => return false,
++            .leaf => |leaf| direction.* = switch (leaf.action) {
++                .previous_tab => .previous,
++                .next_tab => .next,
++                else => return false,
++            },
++        }
++        return true;
++    }
++
+     /// Notify the app that the keyboard was changed. This causes the
+     /// keyboard layout to be reloaded from the OS.
+     export fn ghostty_app_keyboard_changed(v: *App) void {

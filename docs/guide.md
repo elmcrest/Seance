@@ -18,7 +18,7 @@ Filter the sidebar by title or directory, drag to reorder, and double-click a ta
 
 ### Restoring agent sessions
 
-On a normal quit, Seance saves open Claude Code and Codex conversations with known session IDs. On launch it restores their sidebar order in one window and resumes the selected conversation. Selecting another row starts that agent on demand. If a directory or transcript is unavailable, or the conversation is already in use, the row stays available to retry or close. Agents exited before quitting and shell-only tabs are omitted. Claude’s hooks can identify manually started sessions. Restoration requires a known session ID.
+On a normal quit, Seance saves open Claude Code and Codex conversations with known session IDs. If Seance can’t read the saved workspace at launch, it preserves that snapshot and skips saving on quit for that run. On a successful load it restores the sessions’ sidebar order in one window and resumes the selected conversation. Selecting another row starts that agent on demand. If a directory or transcript is unavailable, or the conversation is already in use, the row stays available to retry or close. Agents exited before quitting and shell-only tabs are omitted. Claude’s hooks can identify manually started sessions. Restoration requires a known session ID.
 
 The snapshot contains session IDs, providers, titles, working directories, order, and selection. It lives under `~/Library/Application Support/Seance/Agent Workspaces/`. Development builds use a separate directory. Each conversation starts in a fresh terminal.
 
@@ -57,7 +57,7 @@ swift test
 open -n .build/Seance.app
 ```
 
-The development bundle and build products live under this worktree’s .build directory. The terminal uses [Ghostty v1.2.3](https://github.com/ghostty-org/ghostty/releases/tag/v1.2.3) at commit `6d2dd585a5d87fa745d48188dd096ca6e63014d0`. It reads Ghostty’s configuration for fonts, themes, and keybindings.
+The development bundle and build products live under this worktree’s .build directory. The terminal uses [Ghostty v1.2.3](https://github.com/ghostty-org/ghostty/releases/tag/v1.2.3) at commit `6d2dd585a5d87fa745d48188dd096ca6e63014d0`. It reads Ghostty’s configuration for fonts, themes, and keybindings. The build applies a small patch to look up single-key tab navigation bindings when a terminal has no keyboard focus.
 
 ## Updates and releases
 
