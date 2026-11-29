@@ -18,6 +18,16 @@ private final class SessionWindow: NSWindow {
     }
 }
 
+private final class SidebarBorder: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.black.setFill()
+        let pixel = 1 / (window?.backingScaleFactor ?? 1)
+        NSRect(x: bounds.minX, y: bounds.minY, width: pixel, height: bounds.height).fill()
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 @MainActor @Observable
 final class TerminalWindow: NSObject, NSWindowDelegate {
     struct Session {
@@ -37,6 +47,8 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
     private var restorePanel: NSHostingView<RestoreMessage>?
     private var sessions: [Session] = []
     private(set) var visibleID: TabID?
+    private weak var tabStrip: NSView?
+    var onDetach: (TabID, NSPoint) -> Void = { _, _ in }
     var onClose: () -> Void = {}
 
     private func index(of id: TabID?) -> Int? {
@@ -61,6 +73,8 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
         let split = NSSplitViewController()
         window = SessionWindow(contentViewController: split)
         super.init()
+        window.styleMask.insert(.fullSizeContentView)
+        window.titlebarAppearsTransparent = true
         let sidebar = NSHostingController(rootView: SampleSidebar(workspace: self))
         let item = NSSplitViewItem(sidebarWithViewController: sidebar)
         item.minimumThickness = 150
@@ -68,6 +82,7 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
         split.addSplitViewItem(item)
         let content = NSViewController()
         let strip = NSHostingView(rootView: HorizontalTabBar(workspace: self))
+        tabStrip = strip
         strip.sizingOptions = [.intrinsicContentSize]
         let stack = NSStackView(views: [strip, container])
         stack.orientation = .vertical
@@ -76,7 +91,28 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
         strip.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         strip.setContentHuggingPriority(.required, for: .vertical)
         strip.setContentCompressionResistancePriority(.required, for: .vertical)
-        content.view = stack
+        // The sidebar material extends under the title bar. Keep the tab strip
+        // and the first terminal row inside the detail pane’s usable area.
+        let detail = NSView()
+        detail.addSubview(stack)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let safeArea = detail.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: safeArea.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: safeArea.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: safeArea.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: safeArea.trailingAnchor),
+        ])
+        let border = SidebarBorder()
+        detail.addSubview(border)
+        border.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            border.leadingAnchor.constraint(equalTo: detail.leadingAnchor),
+            border.topAnchor.constraint(equalTo: detail.topAnchor),
+            border.bottomAnchor.constraint(equalTo: detail.bottomAnchor),
+            border.widthAnchor.constraint(equalToConstant: 1),
+        ])
+        content.view = detail
         split.addSplitViewItem(.init(viewController: content))
         window.title = "Seance"
         window.tabbingMode = .disallowed
@@ -285,6 +321,50 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
         for id in ids.reversed() { closeTab(id) }
     }
 
+    func detachPoint(_ location: CGPoint) -> NSPoint? {
+        guard let tabStrip else { return nil }
+        let frame = window.convertToScreen(tabStrip.convert(tabStrip.bounds, to: nil))
+        let point = NSPoint(x: frame.minX + location.x, y: frame.maxY - location.y)
+        return frame.insetBy(dx: -8, dy: -8).contains(point) ? nil : point
+    }
+
+    /// Move the existing Ghostty surface or deferred restore into an empty window.
+    func moveTab(_ id: TabID, to target: TerminalWindow) -> Bool {
+        guard target.sessions.isEmpty, window.attachedSheet == nil,
+              let i = index(of: visibleID), let position = sessions[i].tabs.firstIndex(of: id),
+              sessions[i].tabs.count > 1, surfaces[id] != nil || pending[id] != nil else { return false }
+
+        let view = surfaces.removeValue(forKey: id)
+        target.pending[id] = pending.removeValue(forKey: id)
+        sessions[i].tabs.remove(at: position)
+        if position == 0 {
+            // Keep the source session in its original sidebar slot.
+            let successor = sessions[i].tabs[0]
+            transferSidebarPosition(from: id, to: successor)
+        }
+        if visibleID == id {
+            view?.show(false)
+            focus(sessions[i].tabs[min(position, sessions[i].tabs.count - 1)])
+        }
+
+        target.sessions.append(Session(tabs: [id], selected: id))
+        if let view {
+            target.surfaces[id] = view
+            view.removeFromSuperview()
+            view.frame = target.container.bounds
+            target.container.addSubview(view)
+        }
+        target.focus(id)
+        return true
+    }
+
+    private func transferSidebarPosition(from id: TabID, to successor: TabID) {
+        let order = store.tabs.map(\.id)
+        if let old = order.firstIndex(of: id), let new = order.firstIndex(of: successor) {
+            try? store.reorderVisibleTabs(old < new ? [successor, id] : [id, successor])
+        }
+    }
+
     func closeTab(_ id: TabID) {
         guard let i = index(of: id), let position = sessions[i].tabs.firstIndex(of: id) else { return }
         let orderedRoots = store.tabs.map(\.id).filter(roots.contains)
@@ -295,10 +375,7 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
             // name and sidebar position to the tab that takes over.
             let successor = sessions[i].tabs[1]
             if let name = try? store.tab(id).titleOverride { try? store.rename(successor, to: name) }
-            let order = store.tabs.map(\.id)
-            if let old = order.firstIndex(of: id), let new = order.firstIndex(of: successor) {
-                try? store.reorderVisibleTabs(old < new ? [successor, id] : [id, successor])
-            }
+            transferSidebarPosition(from: id, to: successor)
         }
         discard(id)
         sessions[i].tabs.remove(at: position)
@@ -380,7 +457,9 @@ private struct HorizontalTabBar: View {
                                         TerminalTabItem(tab: tab, shortcut: workspace.shortcutLabel(forPosition: index + 1),
                                                         selected: id == workspace.visibleID,
                                                         select: { workspace.focus(id) },
-                                                        close: { workspace.requestClose(id) })
+                                                        close: { workspace.requestClose(id) },
+                                                        detachPoint: workspace.detachPoint,
+                                                        detach: { workspace.onDetach(id, $0) })
                                             .frame(width: width)
                                             .id(id)
                                     }
@@ -407,6 +486,7 @@ private struct HorizontalTabBar: View {
                 .help("New Tab (⌘T)")
             }
             .frame(height: 28)
+            .coordinateSpace(name: "horizontalTabBar")
             .background(.bar)
             .overlay(alignment: .bottom) { Divider().allowsHitTesting(false) }
         }
@@ -420,6 +500,10 @@ private struct TerminalTabItem: View {
     let select: () -> Void
     let close: () -> Void
 
+    let detachPoint: (CGPoint) -> NSPoint?
+    let detach: (NSPoint) -> Void
+    @State private var preview: NSPanel?
+    @GestureState private var dragging = false
     @State private var hovered = false
 
     var body: some View {
@@ -446,6 +530,32 @@ private struct TerminalTabItem: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .simultaneousGesture(DragGesture(minimumDistance: 6, coordinateSpace: .named("horizontalTabBar"))
+                .updating($dragging) { _, active, _ in active = true }
+                .onChanged { value in
+                    guard let point = detachPoint(value.location) else { preview?.orderOut(nil); return }
+                    if preview == nil {
+                        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 170, height: 28),
+                                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+                        let label = NSTextField(labelWithString: tab.title)
+                        label.alignment = .center
+                        label.lineBreakMode = .byTruncatingMiddle
+                        label.frame = NSRect(x: 8, y: 5, width: 154, height: 18)
+                        panel.contentView?.addSubview(label)
+                        panel.hasShadow = true
+                        panel.ignoresMouseEvents = true
+                        panel.level = .floating
+                        preview = panel
+                    }
+                    preview?.setFrameTopLeftPoint(NSPoint(x: point.x + 10, y: point.y - 12))
+                    preview?.orderFront(nil)
+                }
+                .onEnded { value in
+                    clearPreview()
+                    if let point = detachPoint(value.location) { detach(point) }
+                })
+            .onChange(of: dragging) { _, active in if !active { clearPreview() } }
+            .onDisappear { clearPreview() }
             .accessibilityLabel(tab.title)
             .accessibilityHint(shortcut ?? "")
             .accessibilityAddTraits(selected ? .isSelected : [])
@@ -474,6 +584,11 @@ private struct TerminalTabItem: View {
             Divider().frame(height: 16).allowsHitTesting(false)
         }
         .onHover { hovered = $0 }
+    }
+
+    private func clearPreview() {
+        preview?.orderOut(nil)
+        preview = nil
     }
 }
 

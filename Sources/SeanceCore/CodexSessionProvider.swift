@@ -22,18 +22,21 @@ public actor CodexSessionProvider: AgentSessionProvider {
 
     // The index supplies names without reading conversation history. Rollout files
     // determine which conversations still exist after cleanup or migration.
-    // An interrupted read is reported as incomplete: a conversation missing from it
-    // may be archived, which its rollout file cannot tell.
-    private func indexedMetadata() -> (rows: [UUID: Metadata], complete: Bool) {
+    private func indexedMetadata() throws -> [UUID: Metadata] {
         let path = home.appendingPathComponent("state_5.sqlite").path
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
+        func readError() -> NSError {
+            let detail = String(cString: sqlite3_errmsg(db))
+            return NSError(domain: "Seance.Codex.Index", code: Int(sqlite3_errcode(db)),
+                           userInfo: [NSLocalizedDescriptionKey: "Couldn’t read the Codex session index (\(detail))."])
+        }
         guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
             var info = stat()
-            let missing = lstat(path, &info) == -1 && errno == ENOENT
-            return ([:], missing)
+            if lstat(path, &info) == -1 && errno == ENOENT { return [:] }
+            throw readError()
         }
-        sqlite3_busy_timeout(db, 1000)
+        sqlite3_busy_timeout(db, 3000)
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
         // Older versions of the index only have title.
@@ -41,9 +44,9 @@ public actor CodexSessionProvider: AgentSessionProvider {
             let query = "SELECT id, cwd, " + expression + ", source, archived FROM threads"
             let status = sqlite3_prepare_v2(db, query, -1, &statement, nil)
             if status == SQLITE_OK { break }
-            if status == SQLITE_BUSY || status == SQLITE_LOCKED { return ([:], false) }
+            if status != SQLITE_ERROR { throw readError() }
         }
-        guard let statement else { return ([:], false) }
+        guard let statement else { throw readError() }
         func column(_ i: Int32) -> String? { sqlite3_column_text(statement, i).map { String(cString: $0) } }
         var result: [UUID: Metadata] = [:]
         var status = sqlite3_step(statement)
@@ -54,7 +57,8 @@ public actor CodexSessionProvider: AgentSessionProvider {
             }
             status = sqlite3_step(statement)
         }
-        return (result, status == SQLITE_DONE)
+        guard status == SQLITE_DONE else { throw readError() }
+        return result
     }
 
     private static func interactive(_ source: String?) -> Bool {
@@ -62,9 +66,14 @@ public actor CodexSessionProvider: AgentSessionProvider {
     }
 
     private func rolloutMetadata(_ file: URL, id: UUID) -> Metadata? {
-        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: 256 * 1024) else { return nil }
+        let limit = 256 * 1024
+        var data = Data()
+        do {
+            _ = try TranscriptReader.read(file) { bytes in
+                data.append(contentsOf: bytes.prefix(limit - data.count))
+                return data.count == limit
+            }
+        } catch { return nil }
         var cwd: String?
         var preview: String?
         for line in data.split(separator: 10) {
@@ -134,7 +143,7 @@ public actor CodexSessionProvider: AgentSessionProvider {
         let keys: [URLResourceKey] = [.isRegularFileKey, .contentModificationDateKey]
         guard let entries = files.enumerator(at: directory, includingPropertiesForKeys: keys,
                                              options: [.skipsHiddenFiles]) else { throw CocoaError(.fileReadNoPermission) }
-        let index = indexedMetadata()
+        let index = try indexedMetadata()
         let running = Self.runningSessions()
         var sessions: [SessionKey: AgentSession] = [:]
         while let file = entries.nextObject() as? URL {
@@ -142,7 +151,7 @@ public actor CodexSessionProvider: AgentSessionProvider {
             guard let id = Self.rolloutID(file), !running.contains(id),
                   let values = try? file.resourceValues(forKeys: Set(keys)), values.isRegularFile == true,
                   let modified = values.contentModificationDate,
-                  let info = index.rows[id] ?? (index.complete && file.pathExtension == "jsonl" ? rolloutMetadata(file, id: id) : nil), info.visible,
+                  let info = index[id] ?? rolloutMetadata(file, id: id), info.visible,
                   info.cwd.hasPrefix("/"), Self.directoryExists(info.cwd) else { continue }
             let key = SessionKey(providerID: "codex", sessionID: id.uuidString)
             if let previous = sessions[key], previous.modifiedAt >= modified {

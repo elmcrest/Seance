@@ -56,7 +56,7 @@ import SeanceCore
 
     // While the index cannot be read, an archived conversation must not reappear.
     try #require(sqlite3_exec(db, "BEGIN EXCLUSIVE", nil, nil, nil) == SQLITE_OK)
-    #expect(try await provider.listSessions().isEmpty)
+    await #expect(throws: NSError.self) { try await provider.listSessions() }
     try #require(sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK)
     #expect(try await provider.listSessions().count == 1)
 
@@ -93,7 +93,7 @@ import SeanceCore
 
     // A broken index cannot vouch for the visibility of any rollout.
     try #require(sqlite3_exec(db, "DROP TABLE threads", nil, nil, nil) == SQLITE_OK)
-    #expect(try await provider.listSessions().isEmpty)
+    await #expect(throws: NSError.self) { try await provider.listSessions() }
 
     try files.removeItem(at: cwd)
     #expect(throws: CocoaError.self) { try provider.launch(for: session) }
@@ -109,6 +109,13 @@ import SeanceCore
         let compressed = sessions.appendingPathComponent("rollout-test-" + thread.uuidString + ".jsonl.zst")
         try Data().write(to: compressed)
     }
+    // A valid compressed rollout without an index or thread row.
+    let unindexed = sessions.appendingPathComponent("rollout-test-11111111-2222-4333-8444-555555555555.jsonl.zst")
+    let frame = try #require(Data(base64Encoded: "KLUv/QRYBQQAoggbGnDHOvBRQ9R9GTdyLvm/KlGcdDFo881VoSssc/pBJ9fGLw+yQHv8AtkNVh/fWLtHivhVjEUK+b4cMKcFVrcD87E7mNVnUYHrYwJSShUQQRAKpZQSGljdnBt1W/BgVuLjJY8UD7rdr9VPGOkmBgAtUgrLVhpSxgadAwOSAT1yoHFJ"))
+    try frame.write(to: unindexed)
+    let provider = CodexSessionProvider(home: home)
+    #expect(try await provider.listSessions().map(\.title) == ["Recovered conversation"])
+
     var db: OpaquePointer?
     try #require(sqlite3_open(home.appendingPathComponent("state_5.sqlite").path, &db) == SQLITE_OK)
     defer { sqlite3_close(db) }
@@ -118,9 +125,8 @@ import SeanceCore
         INSERT INTO threads VALUES ('\(archived)', '/', 'Archived conversation', 'cli', 1);
         """
     try #require(sqlite3_exec(db, query, nil, nil, nil) == SQLITE_OK)
-    let provider = CodexSessionProvider(home: home)
     let listed = try await provider.listSessions()
-    #expect(listed.map(\.title) == ["Compressed conversation"])
-    let found = try #require(listed.first)
+    #expect(Set(listed.map(\.title)) == ["Compressed conversation", "Recovered conversation"])
+    let found = try #require(listed.first { $0.title == "Compressed conversation" })
     #expect(try provider.launch(for: found).arguments == ["resume", id.uuidString.lowercased()])
 }

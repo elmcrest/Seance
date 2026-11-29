@@ -14,6 +14,8 @@ struct NewTabPicker: View {
     @State private var query = ""
     @State private var selection = Choice.terminal
     @State private var loading = true
+    @State private var loadAttempt = 0
+    @State private var discoveryFailed = false
     @State private var errorMessage: String?
 
     @State private var requestedQuery: String?
@@ -71,10 +73,13 @@ struct NewTabPicker: View {
             if loading { ProgressView().controlSize(.small).padding(8) }
             if let searchStatus { Text(searchStatus).font(.caption).foregroundStyle(.secondary).padding(6) }
             if let errorMessage {
-                Text(errorMessage)
-                    .font(.callout)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
+                HStack {
+                    Text(errorMessage)
+                    if discoveryFailed { Button("Retry") { loadAttempt += 1 } }
+                }
+                .font(.callout)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
             }
         }
         .frame(width: 500, height: 320)
@@ -91,7 +96,14 @@ struct NewTabPicker: View {
             guard let requestedQuery else { return }
             await searchContents(for: requestedQuery)
         }
-        .task {
+        .task(id: loadAttempt) {
+            loading = true
+            discoveryFailed = false
+            errorMessage = nil
+            sessions.removeAll()
+            requestedQuery = nil
+            contentMatches.removeAll()
+            searchStatus = nil
             await withTaskGroup(of: (String, Result<[AgentSession], Error>).self) { group in
                 for (id, provider) in providers {
                     group.addTask {
@@ -111,10 +123,12 @@ struct NewTabPicker: View {
                         }
                         if selection == .terminal { selectFirstMatch(for: query) }
                     case .failure(let error):
+                        discoveryFailed = true
                         errorMessage = "Couldn’t read " + ProviderMark.name(for: id) + " sessions. " + error.localizedDescription
                     }
                 }
             }
+            guard !Task.isCancelled else { return }
             loading = false
             if selection == .terminal { selectFirstMatch(for: query) }
         }

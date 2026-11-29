@@ -87,7 +87,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func createWindow(restoring workspace: AgentWorkspace? = nil) throws -> TerminalWindow {
+    private func createWindow(restoring workspace: AgentWorkspace? = nil,
+                              detaching tab: (source: TerminalWindow, id: TabID, point: NSPoint)? = nil) throws -> TerminalWindow {
         guard let server, let runtime else { throw TerminalError.initialization }
         let controller = TerminalWindow(runtime: runtime, server: server, attachments: attachments)
         controller.onClose = { [weak self, weak controller] in
@@ -95,8 +96,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if self.windows.count == 1 { self.lastClosedWorkspace = self.currentWorkspace() }
             self.windows.removeAll { $0 === controller }
         }
+        controller.onDetach = { [weak self, weak controller] id, point in
+            guard let self, let controller else { return }
+            do { _ = try self.createWindow(detaching: (controller, id, point)) }
+            catch CocoaError.userCancelled { return }
+            catch { NSAlert(error: error).runModal() }
+        }
         do {
-            if let workspace, !workspace.agents.isEmpty {
+            if let tab {
+                guard tab.source.moveTab(tab.id, to: controller) else { throw CocoaError(.userCancelled) }
+            } else if let workspace, !workspace.agents.isEmpty {
                 controller.restore(workspace)
             } else {
                 try controller.openTerminal(directory: FileManager.default.homeDirectoryForCurrentUser)
@@ -105,7 +114,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             controller.shutdown()
             throw error
         }
-        if let previous = active {
+        if let tab {
+            let screen = NSScreen.screens.first { $0.frame.contains(tab.point) } ?? tab.source.window.screen
+            var frame = tab.source.window.frame
+            frame.origin = NSPoint(x: tab.point.x - frame.width / 2, y: tab.point.y + 14 - frame.height)
+            controller.window.setFrame(controller.window.constrainFrameRect(frame, to: screen), display: false)
+        } else if let previous = active {
             var frame = controller.window.frame
             frame.origin = NSPoint(x: previous.window.frame.minX + 24,
                                    y: previous.window.frame.maxY - 24 - frame.height)
