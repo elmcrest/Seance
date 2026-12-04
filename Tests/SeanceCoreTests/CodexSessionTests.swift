@@ -133,3 +133,36 @@ import SeanceCore
     let found = try #require(listed.first { $0.title == "Compressed conversation" })
     #expect(try provider.launch(for: found).arguments == ["resume", id.uuidString.lowercased()])
 }
+
+@Test func codexDiscoveryBeforeDuringAndAfterAWALWriter() async throws {
+    let files = FileManager.default
+    let home = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let sessions = home.appendingPathComponent("sessions")
+    try files.createDirectory(at: sessions, withIntermediateDirectories: true)
+    defer { try? files.removeItem(at: home) }
+    let id = UUID()
+    try Data().write(to: sessions.appendingPathComponent("rollout-test-\(id).jsonl.zst"))
+    let path = home.appendingPathComponent("state_5.sqlite").path
+    func write(_ sql: String, whileOpen: () async throws -> Void) async throws {
+        var db: OpaquePointer?
+        try #require(sqlite3_open(path, &db) == SQLITE_OK)
+        defer { sqlite3_close(db) }
+        var persistWAL: Int32 = 0
+        try #require(sqlite3_file_control(db, "main", SQLITE_FCNTL_PERSIST_WAL, &persistWAL) == SQLITE_OK)
+        try #require(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+        try await whileOpen()
+    }
+    try await write("""
+        PRAGMA journal_mode=WAL;
+        CREATE TABLE threads(id TEXT, cwd TEXT, title TEXT, source TEXT, archived INTEGER);
+        INSERT INTO threads VALUES ('\(id)', '/', 'Checkpointed title', 'cli', 0);
+        """) {}
+    try #require(!files.fileExists(atPath: path + "-wal"))
+    let provider = CodexSessionProvider(home: home)
+    #expect(try await provider.listSessions().map(\.title) == ["Checkpointed title"])
+    try await write("UPDATE threads SET archived=1") {
+        try #require(files.fileExists(atPath: path + "-wal"))
+        #expect(try await provider.listSessions().isEmpty)
+    }
+    #expect(try await provider.listSessions().isEmpty)
+}

@@ -28,6 +28,17 @@ public actor CodexSessionProvider: AgentSessionProvider {
     // determine which conversations still exist after cleanup or migration.
     private func indexedMetadata() throws -> [UUID: Metadata] {
         let path = home.appendingPathComponent("state_5.sqlite").path
+        do {
+            return try readIndex(at: path, flags: SQLITE_OPEN_READONLY)
+        } catch let error as NSError where error.domain == "Seance.Codex.Index" && error.code == Int(SQLITE_CANTOPEN) {
+            // Apple's read-only SQLite connection cannot create a missing WAL after
+            // the last writer checkpoints and exits. Let SQLite coordinate its own
+            // sidecar files while keeping our SQL connection query-only.
+            return try readIndex(at: path, flags: SQLITE_OPEN_READWRITE)
+        }
+    }
+
+    private func readIndex(at path: String, flags: Int32) throws -> [UUID: Metadata] {
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
         func readError() -> NSError {
@@ -35,12 +46,13 @@ public actor CodexSessionProvider: AgentSessionProvider {
             return NSError(domain: "Seance.Codex.Index", code: Int(sqlite3_errcode(db)),
                            userInfo: [NSLocalizedDescriptionKey: "Couldn’t read the Codex session index (\(detail))."])
         }
-        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+        guard sqlite3_open_v2(path, &db, flags, nil) == SQLITE_OK else {
             var info = stat()
             if lstat(path, &info) == -1 && errno == ENOENT { return [:] }
             throw readError()
         }
         sqlite3_busy_timeout(db, 3000)
+        guard sqlite3_exec(db, "PRAGMA query_only=ON", nil, nil, nil) == SQLITE_OK else { throw readError() }
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
         // Older versions of the index only have title.
