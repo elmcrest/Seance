@@ -4,6 +4,7 @@ import SeanceCore
 
 @MainActor
 final class TerminalView: NSView, @preconcurrency NSTextInputClient {
+    let promptHandoff = PromptHandoff()
     let runtime: GhosttyRuntime
     let id: TabID
     let closesOnShellExit: Bool
@@ -25,6 +26,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
         config.userdata = pointer
         config.scale_factor = Double(NSScreen.main?.backingScaleFactor ?? 1)
         var environment = runtime.environment
+        environment["SEANCE_PROMPT_PIPE"] = promptHandoff?.pipe
         environment["TAB_ID"] = id.rawValue.uuidString
         if resuming { environment["SEANCE_RESUME_DIRECTORY"] = tab.directory.path }
         var strings: [UnsafeMutablePointer<CChar>] = []

@@ -22,6 +22,8 @@ public actor CodexSessionProvider: AgentSessionProvider {
         let cwd: String
         let title: String?
         let visible: Bool
+        var created: Date?
+        var modified: Date?
     }
 
     // The index supplies names without reading conversation history. Rollout files
@@ -55,21 +57,30 @@ public actor CodexSessionProvider: AgentSessionProvider {
         guard sqlite3_exec(db, "PRAGMA query_only=ON", nil, nil, nil) == SQLITE_OK else { throw readError() }
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
-        // Older versions of the index only have title.
-        for expression in ["COALESCE(NULLIF(name, ''), title)", "title"] {
-            let query = "SELECT id, cwd, " + expression + ", source, archived FROM threads"
-            let status = sqlite3_prepare_v2(db, query, -1, &statement, nil)
-            if status == SQLITE_OK { break }
-            if status != SQLITE_ERROR { throw readError() }
+        // Read optional columns only when this version of Codex provides them.
+        var schema: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT * FROM threads LIMIT 0", -1, &schema, nil) == SQLITE_OK else { throw readError() }
+        let columns = Set((0..<sqlite3_column_count(schema)).map { String(cString: sqlite3_column_name(schema, $0)) })
+        sqlite3_finalize(schema)
+        func epochSeconds(_ name: String) -> String {
+            let seconds = columns.contains(name) ? name : "NULL"
+            return columns.contains(name + "_ms") ? "COALESCE(NULLIF(\(name)_ms, 0) / 1000.0, \(seconds))" : seconds
         }
-        guard let statement else { throw readError() }
+        let title = columns.contains("name") ? "COALESCE(NULLIF(name, ''), title)" : "title"
+        let query = "SELECT id, cwd, \(title), source, archived, \(epochSeconds("created_at")), \(epochSeconds("updated_at")) FROM threads"
+        guard sqlite3_prepare_v2(db, query, -1, &statement, nil) == SQLITE_OK, let statement else { throw readError() }
+        func date(_ i: Int32) -> Date? {
+            let seconds = sqlite3_column_double(statement, i)
+            return seconds > 0 ? Date(timeIntervalSince1970: seconds) : nil
+        }
         func column(_ i: Int32) -> String? { sqlite3_column_text(statement, i).map { String(cString: $0) } }
         var result: [UUID: Metadata] = [:]
         var status = sqlite3_step(statement)
         while status == SQLITE_ROW {
             if let id = column(0).flatMap(UUID.init(uuidString:)), let cwd = column(1) {
                 result[id] = Metadata(cwd: cwd, title: column(2),
-                                      visible: sqlite3_column_int(statement, 4) == 0 && Self.interactive(column(3)))
+                                      visible: sqlite3_column_int(statement, 4) == 0 && Self.interactive(column(3)),
+                                      created: date(5), modified: date(6))
             }
             status = sqlite3_step(statement)
         }
@@ -91,6 +102,7 @@ public actor CodexSessionProvider: AgentSessionProvider {
             }
         } catch { return nil }
         var cwd: String?
+        var created: Date?
         var preview: String?
         for line in data.split(separator: 10) {
             guard let row = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
@@ -99,6 +111,7 @@ public actor CodexSessionProvider: AgentSessionProvider {
                 guard let rawID = (payload["id"] ?? payload["session_id"]) as? String, UUID(uuidString: rawID) == id,
                       !(payload["source"] is [String: Any]), Self.interactive(payload["source"] as? String)
                 else { return nil }
+                created = sessionTimestamp(payload["timestamp"]) ?? sessionTimestamp(row["timestamp"])
                 cwd = payload["cwd"] as? String
             }
             if row["type"] as? String == "event_msg", payload["type"] as? String == "user_message" {
@@ -107,7 +120,7 @@ public actor CodexSessionProvider: AgentSessionProvider {
             }
         }
         guard let cwd else { return nil }
-        return Metadata(cwd: cwd, title: preview, visible: true)
+        return Metadata(cwd: cwd, title: preview, visible: true, created: created)
     }
 
     private nonisolated static func rolloutID(_ file: URL) -> UUID? {
@@ -166,18 +179,24 @@ public actor CodexSessionProvider: AgentSessionProvider {
             try Task.checkCancellation()
             guard let id = Self.rolloutID(file), !running.contains(id),
                   let values = try? file.resourceValues(forKeys: Set(keys)), values.isRegularFile == true,
-                  let modified = values.contentModificationDate,
+                  let fileModified = values.contentModificationDate,
                   let info = index[id] ?? rolloutMetadata(file, id: id), info.visible,
                   info.cwd.hasPrefix("/"), Self.directoryExists(info.cwd) else { continue }
             let key = SessionKey(providerID: "codex", sessionID: id.uuidString)
+            let modified = info.modified ?? fileModified
+            // An older index can still supply the title and archive flag while
+            // the rollout header supplies the creation time.
+            let started = info.created ?? (index[id] == nil ? nil : rolloutMetadata(file, id: id)?.created)
+            let created = [started, sessions[key]?.createdAt].compactMap { $0 }.min()
             if let previous = sessions[key], previous.modifiedAt >= modified {
+                sessions[key]?.createdAt = created
                 sessions[key]?.transcripts.append(file)
                 continue
             }
             let line = info.title?.split(whereSeparator: \.isNewline).first?.trimmingCharacters(in: .whitespaces)
             let title = line.flatMap { $0.isEmpty ? nil : String($0.prefix(160)) } ?? String(key.sessionID.prefix(8))
             sessions[key] = AgentSession(id: key, title: title, directory: URL(fileURLWithPath: info.cwd, isDirectory: true),
-                                         modifiedAt: modified, transcripts: [file] + (sessions[key]?.transcripts ?? []))
+                                         createdAt: created, modifiedAt: modified, transcripts: [file] + (sessions[key]?.transcripts ?? []))
         }
         return Array(sessions.values)
     }

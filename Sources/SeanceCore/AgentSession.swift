@@ -15,17 +15,25 @@ public struct AgentSession: Identifiable, Sendable {
     public let id: SessionKey
     public let title: String
     public let directory: URL
+    public internal(set) var createdAt: Date?
     public let modifiedAt: Date
 
     var transcripts: [URL]
 
-    public init(id: SessionKey, title: String, directory: URL, modifiedAt: Date, transcripts: [URL] = []) {
+    public init(id: SessionKey, title: String, directory: URL, createdAt: Date? = nil, modifiedAt: Date, transcripts: [URL] = []) {
         self.transcripts = transcripts
         self.id = id
         self.title = title
         self.directory = directory
+        self.createdAt = createdAt
         self.modifiedAt = modifiedAt
     }
+}
+
+func sessionTimestamp(_ value: Any?) -> Date? {
+    guard let text = value as? String else { return nil }
+    return (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text))
+        ?? (try? Date.ISO8601FormatStyle().parse(text))
 }
 
 public struct SessionLaunch: Sendable {

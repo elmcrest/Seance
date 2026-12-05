@@ -10,7 +10,7 @@ private final class SessionWindow: NSWindow {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         let key = event.characters(byApplyingModifiers: [])?.lowercased() ?? event.charactersIgnoringModifiers?.lowercased()
-        if (flags == .command && (key == "t" || key == "n")) || (flags == [.command, .option] && key == "n") {
+        if (flags == .command && (key == "t" || key == "n" || key == "o")) || (flags == [.command, .option] && key == "n") {
             if attachedSheet != nil { return true }
             if NSApp.mainMenu?.performKeyEquivalent(with: event) == true { return true }
         }
@@ -240,15 +240,44 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
         }
     }
 
-    func newSession() {
-        presentNewTabPicker(in: window, attachments: attachments, newTerminal: { [weak self] in
+    func newSession(onDismiss: (() -> Void)? = nil) {
+        let openShell = { [weak self] in
             guard let self else { return }
             do { try openTerminal(directory: directory) }
             catch { NSAlert(error: error).runModal() }
-        }, resume: { [weak self] session, launch in
+        }
+        // On an empty launch the picker creates the first tab. Escape still
+        // gives the user a shell, as does a failed first resume.
+        let needsFirstTab = sessions.isEmpty
+        presentNewTabPicker(in: window, attachments: attachments, newTerminal: openShell,
+                            onCancel: needsFirstTab ? openShell : nil, onDismiss: onDismiss,
+                            resume: { [weak self] session, launch in
             do { try self?.openTerminal(directory: launch.directory, resume: (session.id, launch)) }
-            catch { NSAlert(error: error).runModal() }
+            catch {
+                NSAlert(error: error).runModal()
+                if needsFirstTab { openShell() }
+            }
         })
+    }
+
+    func openConversation() {
+        guard let id = visibleID else { return }
+        presentNewTabPicker(in: window, attachments: attachments) { [weak self] session, launch in
+            guard let self, index(of: id) != nil else { return }
+            Task {
+                do {
+                    if let handoff = surfaces[id]?.promptHandoff, attachments.providers(in: id).isEmpty {
+                        guard attachments.reserve(session.id, for: id) else { throw SessionLaunchError.alreadyAttached }
+                        server.prepareResume(launch, in: id) { [attachments] in attachments.detach(session.id, from: id) }
+                        if await handoff.request(directory: launch.directory) { return }
+                        server.forgetResume(in: id)
+                        attachments.detach(session.id, from: id)
+                    }
+                    guard index(of: id) != nil else { return }
+                    try openTerminal(directory: launch.directory, inSessionOf: id, resume: (session.id, launch))
+                } catch { NSAlert(error: error).runModal() }
+            }
+        }
     }
 
     func newHorizontalTab(from id: TabID? = nil) {

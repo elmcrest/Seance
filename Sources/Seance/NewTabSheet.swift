@@ -6,27 +6,31 @@ import SwiftUI
 func presentNewTabPicker(
     in window: NSWindow,
     attachments: SessionAttachments,
-    newTerminal: @escaping () -> Void,
+    newTerminal: (() -> Void)? = nil,
+    onCancel: (() -> Void)? = nil,
+    onDismiss: (() -> Void)? = nil,
     resume: @escaping (AgentSession, SessionLaunch) -> Void
 ) {
     guard window.attachedSheet == nil else { return }
     let panel = NSPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
-    panel.title = "New Session"
+    panel.title = newTerminal == nil ? "Open Conversation" : "New Session"
     func dismiss() {
         window.endSheet(panel)
     }
     let picker = NewTabPicker(
         providers: ["claude": ClaudeSessionProvider(), "codex": CodexSessionProvider()],
         attachments: attachments,
-        onNewTerminal: {
-            dismiss()
-            newTerminal()
+        onNewTerminal: newTerminal.map { action in
+            { dismiss(); action() }
         },
         onResume: { session, launch in
             dismiss()
             resume(session, launch)
         },
-        onCancel: dismiss
+        onCancel: {
+            dismiss()
+            onCancel?()
+        }
     )
     let host = NSHostingController(rootView: picker)
     panel.contentViewController = host
@@ -34,5 +38,6 @@ func presentNewTabPicker(
     window.beginSheet(panel) { _ in
         panel.orderOut(nil)
         panel.contentViewController = nil
+        onDismiss?()
     }
 }

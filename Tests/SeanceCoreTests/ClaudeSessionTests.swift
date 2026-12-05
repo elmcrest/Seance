@@ -31,7 +31,7 @@ private struct SessionFixture {
     defer { try? FileManager.default.removeItem(at: fixture.root) }
     let recent = UUID()
     let old = UUID()
-    let main: [String: Any] = ["type": "user", "cwd": fixture.directory.path,
+    let main: [String: Any] = ["type": "user", "timestamp": "2020-09-13T12:26:40.500Z", "cwd": fixture.directory.path,
         "message": ["content": [["type": "text", "text": "First line\nSecond line"]]]]
     try fixture.write(recent, rows: [
         main,
@@ -59,6 +59,8 @@ private struct SessionFixture {
     #expect(sessions.map(\.title) == ["My session", "Indexed session"])
     let session = try #require(sessions.first)
     #expect(session.id == SessionKey(providerID: "claude", sessionID: recent.uuidString))
+    #expect(session.createdAt == Date(timeIntervalSince1970: 1_600_000_000.5))
+    #expect(sessions.last?.createdAt == nil)
     let launch = try provider.launch(for: session)
     #expect(launch.executable == "claude")
     #expect(launch.arguments == ["--resume", recent.uuidString.lowercased()])

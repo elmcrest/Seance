@@ -86,7 +86,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             let first = try createWindow(restoring: saved)
             NSApp.activate(ignoringOtherApps: true)
-            FullDiskAccess.present(in: first.window, atLaunch: true)
+            if saved?.agents.isEmpty == true {
+                first.newSession { [weak first] in
+                    if let first { FullDiskAccess.present(in: first.window, atLaunch: true) }
+                }
+            } else {
+                FullDiskAccess.present(in: first.window, atLaunch: true)
+            }
         } catch {
             NSAlert(error: error).runModal()
             NSApp.terminate(nil)
@@ -111,8 +117,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             if let tab {
                 guard tab.source.moveTab(tab.id, to: controller) else { throw CocoaError(.userCancelled) }
-            } else if let workspace, !workspace.agents.isEmpty {
-                controller.restore(workspace)
+            } else if let workspace {
+                if !workspace.agents.isEmpty { controller.restore(workspace) }
             } else {
                 try controller.openTerminal(directory: FileManager.default.homeDirectoryForCurrentUser)
             }
@@ -147,6 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do { _ = try createWindow() }
         catch { NSAlert(error: error).runModal() }
     }
+    @objc func openConversation() { front?.openConversation() }
     @objc func newSession() { front?.newSession() }
     // A sheet leaves these menu shortcuts live; they must not act on the window beneath it.
     @objc func newTab() {
@@ -225,6 +232,7 @@ applicationItem.submenu?.addItem(withTitle: "Full Disk Access…", action: #sele
 applicationItem.submenu?.addItem(.separator())
 applicationItem.submenu?.addItem(withTitle: "Quit Seance", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 let tabMenu = NSMenu(title: "Tab")
+tabMenu.addItem(withTitle: "Open Conversation…", action: #selector(AppDelegate.openConversation), keyEquivalent: "o").target = delegate
 tabMenu.addItem(withTitle: "New Session…", action: #selector(AppDelegate.newSession), keyEquivalent: "n").target = delegate
 let newWindow = tabMenu.addItem(withTitle: "New Window", action: #selector(AppDelegate.newWindow), keyEquivalent: "n")
 newWindow.keyEquivalentModifierMask = [.option, .command]

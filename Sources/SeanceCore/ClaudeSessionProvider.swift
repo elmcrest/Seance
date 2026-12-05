@@ -113,6 +113,7 @@ public actor ClaudeSessionProvider: AgentSessionProvider {
             if start > UInt64(window) { data.append(0x0a) }
             data.append(tail)
         }
+        var created = sessionTimestamp(hint?["created"])
         var cwd: String?
         var customTitle: String?
         var generatedTitle: String?
@@ -123,6 +124,7 @@ public actor ClaudeSessionProvider: AgentSessionProvider {
             guard let row = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
             guard row["isSidechain"] as? Bool != true else { continue }
             if let rowID = row["sessionId"] as? String, UUID(uuidString: rowID) != uuid { continue }
+            if created == nil, line.startIndex < head.count { created = sessionTimestamp(row["timestamp"]) }
             if let path = row["cwd"] as? String, path.hasPrefix("/") { cwd = cwd ?? path }
             switch row["type"] as? String {
             case "user", "assistant":
@@ -153,7 +155,7 @@ public actor ClaudeSessionProvider: AgentSessionProvider {
         struct SavedTitle: Decodable { let customTitle: String }
         let savedTitle = (try? Data(contentsOf: sidecar)).flatMap { try? JSONDecoder().decode(SavedTitle.self, from: $0) }
         let title = Self.preview(savedTitle?.customTitle) ?? customTitle ?? generatedTitle ?? summary ?? indexedTitle ?? prompt ?? String(key.sessionID.prefix(8))
-        return AgentSession(id: key, title: title, directory: directory, modifiedAt: modified, transcripts: [url])
+        return AgentSession(id: key, title: title, directory: directory, createdAt: created, modifiedAt: modified, transcripts: [url])
     }
 
     private static func preview(_ text: String?) -> String? {

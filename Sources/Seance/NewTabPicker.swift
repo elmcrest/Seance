@@ -5,7 +5,7 @@ import SwiftUI
 struct NewTabPicker: View {
     let providers: [String: any AgentSessionProvider]
     let attachments: SessionAttachments
-    let onNewTerminal: () -> Void
+    let onNewTerminal: (() -> Void)?
     let onResume: (AgentSession, SessionLaunch) -> Void
     var onCancel: (() -> Void)? = nil
 
@@ -44,9 +44,10 @@ struct NewTabPicker: View {
     var body: some View {
         let visible = matches
         let showSearch = !term.isEmpty && !loading && requestedQuery != term
-        let choices = [.terminal] + visible.map { Choice.session($0.id) } + (showSearch ? [.searchContents] : [])
+        let choices = (onNewTerminal == nil ? [] : [Choice.terminal]) + visible.map { Choice.session($0.id) } + (showSearch ? [.searchContents] : [])
         VStack(spacing: 0) {
             PickerSearchField(query: $query, move: { offset in
+                guard !choices.isEmpty else { return }
                 let current = choices.firstIndex(of: selection) ?? 0
                 selection = choices[min(max(current + offset, 0), choices.count - 1)]
             }, submit: { choose(selection) }, cancel: {
@@ -58,9 +59,15 @@ struct NewTabPicker: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
-                        row(.terminal, title: "New terminal", detail: nil)
+                        if onNewTerminal != nil { row(.terminal, title: "New terminal", detail: nil) }
+                        if onNewTerminal == nil, !loading, visible.isEmpty, term.isEmpty, discoveryError == nil {
+                            Text("No conversations available to resume.")
+                                .foregroundStyle(.secondary)
+                                .padding(8)
+                        }
                         ForEach(visible) { session in
-                            row(.session(session.id), title: session.title, detail: session.directory.path)
+                            row(.session(session.id), title: session.title, detail: session.directory.path, session: session)
+                                .help(timestampHelp(for: session))
                         }
                         if showSearch {
                             row(.searchContents, title: "Search conversation contents", detail: "Read local message history for more matches")
@@ -97,7 +104,7 @@ struct NewTabPicker: View {
             selectFirstMatch(for: value)
         }
         .onChange(of: choices) { _, current in
-            if !current.contains(selection) { selection = .terminal }
+            if !current.contains(selection) { selection = current.first ?? .terminal }
         }
         .task(id: requestedQuery) {
             guard let requestedQuery else { return }
@@ -142,9 +149,10 @@ struct NewTabPicker: View {
 
     private func selectFirstMatch(for text: String) {
         let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !term.isEmpty, !"New terminal".localizedStandardContains(term), let first = matches.first {
+        let preferConversation = onNewTerminal == nil || (!term.isEmpty && !"New terminal".localizedStandardContains(term))
+        if preferConversation, let first = matches.first {
             selection = .session(first.id)
-        } else if !loading, !term.isEmpty, !"New terminal".localizedStandardContains(term), requestedQuery == nil {
+        } else if preferConversation, !loading, !term.isEmpty, requestedQuery == nil {
             selection = .searchContents
         } else {
             selection = .terminal
@@ -175,7 +183,7 @@ struct NewTabPicker: View {
             + (unreadable == 0 ? "" : " Couldn’t fully read \(unreadable) \(unreadable == 1 ? "session" : "sessions").")
     }
 
-    private func row(_ choice: Choice, title: String, detail: String?) -> some View {
+    private func row(_ choice: Choice, title: String, detail: String?, session: AgentSession? = nil) -> some View {
         Button { choose(choice) } label: {
             HStack(spacing: 10) {
                 switch choice {
@@ -191,6 +199,7 @@ struct NewTabPicker: View {
                     if let detail {
                         Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     }
+                    if let session { timestamps(for: session) }
                 }
                 Spacer()
                 if case .session(let key) = choice {
@@ -210,10 +219,30 @@ struct NewTabPicker: View {
         .id(choice)
     }
 
+    private func timestampHelp(for session: AgentSession) -> String {
+        let exactModified = session.modifiedAt.formatted(date: .long, time: .standard)
+        let exactCreated = session.createdAt.map { "Created " + $0.formatted(date: .long, time: .standard) }
+        return [exactCreated, "Last modified " + exactModified].compactMap { $0 }.joined(separator: "\n")
+    }
+
+    private func timestamps(for session: AgentSession) -> some View {
+        TimelineView(.periodic(from: .now, by: 60)) { _ in
+            HStack(spacing: 6) {
+                if let created = session.createdAt {
+                    Text("Created \(created, format: .dateTime.month(.abbreviated).day().year())")
+                    Text("·").accessibilityHidden(true)
+                }
+                Text("Modified \(session.modifiedAt.formatted(.relative(presentation: .numeric)))")
+            }
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+        }
+    }
+
     private func choose(_ choice: Choice) {
         switch choice {
         case .terminal:
-            onNewTerminal()
+            onNewTerminal?()
         case .searchContents:
             guard !term.isEmpty, !loading, requestedQuery != term else { return }
             requestedQuery = term

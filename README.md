@@ -4,7 +4,7 @@ A macOS terminal for developers who work with Claude Code and Codex. Find a loca
 
 **[Download Seance for Apple Silicon](https://github.com/elmcrest/Seance/releases/latest)** · [Build from source](docs/guide.md#build-and-run)
 
-On macOS 14 or later, unzip the release and drag Seance into Applications. Open it and press **⌘N** to find your first session.
+On macOS 14 or later, unzip the release and drag Seance into Applications. On launch, Seance restores your open conversations. If there are none to restore, the picker lets you resume a conversation or start a terminal.
 
 ![Seance with a project selected in the sidebar and two terminal tabs open. The active terminal shows a parser fix and its passing tests.](docs/images/workspace.png)
 
